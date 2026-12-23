@@ -1,58 +1,78 @@
-'''
-Reference: https://leetcode.com/problems/shortest-path-in-binary-matrix/discuss/313347/a-search-in-python
-Ideas and insights were adapted from the reference above in implementing the shortest path based on A* algorithm
-'''
+"""Shortest routes on directed graphs with Euclidean edge costs.
 
+Original implementation reference
+https://leetcode.com/problems/shortest-path-in-binary-matrix/discuss/313347/a-search-in-python
+"""
+
+from dataclasses import dataclass
 from heapq import heappop, heappush
-from math import sqrt
+from itertools import count
+from math import hypot, inf
+from typing import Literal
 
-def distance(x1, x2):
-    dist = (x1[0] - x2[0])**2 + (x1[1] - x2[1])**2
-    eucl_dist = sqrt(dist)
-    
-    return eucl_dist
-
-def reconstruct_path(came_from, start, end):
-    
-    reversed_path = [end]
-    
-    while end != start:
-        end = came_from[end]
-        reversed_path.append(end)
-        new_path = list(reversed(reversed_path))
-        
-    return new_path
+from helpers import Map
 
 
-def shortest_path(M, start, goal):
-    
-    if start == goal:
-        return [start]
-    
-    paths_x_y = M.intersections
-    connections_of_nodes = M.roads
-    
-    frontier = []
-    frontier = [(0, start)]
-    
-    came_from = {}
-    came_from[start] = None
-    
-    g_cost = {}
-    g_cost[start] = 0
+@dataclass(frozen=True)
+class SearchResult:
+    """Expanded nodes are recorded when their outgoing roads are inspected."""
 
-    while len(frontier) >= 1:
-        next_node = heappop(frontier)[1]
+    path: tuple[int, ...]
+    cost: float
+    expanded: tuple[int, ...]
 
-        if next_node == goal:
-            return reconstruct_path(came_from, start, goal)
 
-        for neighbor in connections_of_nodes[next_node]:
-            updated_g_cost = g_cost[next_node] + distance(paths_x_y[next_node], paths_x_y[neighbor])
+def distance(x1: tuple[float, float], x2: tuple[float, float]) -> float:
+    return hypot(x1[0] - x2[0], x1[1] - x2[1])
 
-            if neighbor not in g_cost or updated_g_cost < g_cost[neighbor]:
-                came_from[neighbor] = next_node
-                g_cost[neighbor] = g_cost[next_node] + distance(paths_x_y[next_node], paths_x_y[neighbor])
-                heappush(frontier, (updated_g_cost, neighbor))
 
-    return reconstruct_path(came_from, start, goal)
+def reconstruct_path(came_from: dict[int, int], start: int, end: int) -> list[int]:
+    path = [end]
+    while path[-1] != start:
+        path.append(came_from[path[-1]])
+    return path[::-1]
+
+
+def search(
+    city: Map, start: int, goal: int, *, algorithm: Literal["astar", "dijkstra"] = "astar"
+) -> SearchResult:
+    """Find a shortest route, returning an empty path and infinite cost if unreachable."""
+    if algorithm not in ("astar", "dijkstra"):
+        raise ValueError("Choose 'astar' or 'dijkstra'")
+    points = city.intersections
+    for node in (start, goal):
+        if node not in points:
+            raise KeyError(node)
+
+    def remaining(node: int) -> float:
+        return distance(points[node], points[goal]) if algorithm == "astar" else 0.0
+
+    # Break ties by discovery order in both searches.
+    sequence = count()
+    frontier = [(remaining(start), next(sequence), 0.0, start)]
+    costs = {start: 0.0}
+    parents = {}
+    expanded = []
+
+    while frontier:
+        _, _, cost, node = heappop(frontier)
+        if cost > costs[node]:
+            continue
+        if node == goal:
+            path = reconstruct_path(parents, start, goal)
+            return SearchResult(tuple(path), cost, tuple(expanded))
+
+        expanded.append(node)
+        for neighbor in city.roads[node]:
+            candidate = cost + distance(points[node], points[neighbor])
+            if candidate < costs.get(neighbor, inf):
+                costs[neighbor] = candidate
+                parents[neighbor] = node
+                priority = candidate + remaining(neighbor)
+                heappush(frontier, (priority, next(sequence), candidate, neighbor))
+    return SearchResult((), inf, tuple(expanded))
+
+
+def shortest_path(M: Map, start: int, goal: int) -> list[int]:
+    """Return the A* route as a list, or [] for disconnected endpoints."""
+    return list(search(M, start, goal).path)
